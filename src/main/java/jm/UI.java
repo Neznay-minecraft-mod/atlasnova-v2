@@ -14,7 +14,7 @@ import net.minecraft.client.input.KeyEvent;
 import net.minecraft.client.input.MouseButtonEvent;
 import net.minecraft.network.chat.Component;
 import net.minecraft.world.entity.Entity;
-import net.minecraft.world.entity.EntityType;
+import net.minecraft.world.entity.EntityTypes;
 import net.minecraft.world.phys.Vec3;
 
 /** Миникарта + маяки меток на экране + большая карта + призрак-камера. */
@@ -37,7 +37,7 @@ public final class UI {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;
         if (!ghostOn || ghostCam == null) {
-            ghostCam = new net.minecraft.world.entity.AreaEffectCloud(EntityType.AREA_EFFECT_CLOUD, mc.level);
+            ghostCam = new net.minecraft.world.entity.Marker(EntityTypes.MARKER, mc.level);
             gX = mc.player.getX();
             gY = mc.player.getEyeY();
             gZ = mc.player.getZ();
