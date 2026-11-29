@@ -37,7 +37,7 @@ public final class UI {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;
         if (!ghostOn || ghostCam == null) {
-            ghostCam = new net.minecraft.world.entity.Marker(EntityType.MARKER, mc.level);
+            ghostCam = new net.minecraft.world.entity.AreaEffectCloud(EntityType.AREA_EFFECT_CLOUD, mc.level);
             gX = mc.player.getX();
             gY = mc.player.getEyeY();
             gZ = mc.player.getZ();
