@@ -1,11 +1,17 @@
 package jm;
 
+import com.mojang.blaze3d.platform.NativeImage;
+import java.awt.image.BufferedImage;
+import java.io.ByteArrayInputStream;
+import java.io.ByteArrayOutputStream;
 import java.util.ArrayList;
 import java.util.Arrays;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.gui.Font;
 import net.minecraft.client.gui.GuiGraphicsExtractor;
+import javax.imageio.ImageIO;
 import net.minecraft.client.renderer.RenderPipelines;
+import net.minecraft.client.renderer.texture.DynamicTexture;
 import net.minecraft.resources.Identifier;
 
 /** Рисование: прямоугольники с объединением, иконки-пиксели, темы карты, 2D/3D сборка, палитра. */
@@ -117,7 +123,7 @@ public final class Fx {
     // ---------- темы карты ----------
     public static final int[] BG = {0xFF14181C, 0xFFD2BF90, 0xFF050505, 0xFF072A55, 0xFF020A02};
 
-    public static int themed(int type, int col, int shade, boolean edge) {
+    public static int themed(int type, int col, float shade, boolean edge) {
         boolean wat = (col >>> 24) == 0xFE;
         int r = (col >> 16) & 255, g = (col >> 8) & 255, b = col & 255;
         float lum = (0.3f * r + 0.59f * g + 0.11f * b) / 255f;
@@ -231,6 +237,89 @@ public final class Fx {
         int dw = Math.max(1, (int) (s.tw * sc)), dh = Math.max(1, (int) (s.th * sc));
         g.blit(RenderPipelines.GUI_TEXTURED, id, x + (w - dw) / 2, y + (h - dh) / 2, 0f, 0f, dw, dh, s.tw, s.th, s.tw, s.th);
         return true;
+    }
+
+    // ---------- карта-картинка (одна текстура вместо тысяч квадратов) ----------
+    static final ArrayList<Object[]> trash = new ArrayList<>();
+    static int mapCounter;
+
+    public static void flushTrash() {
+        long now = System.currentTimeMillis();
+        for (int i = trash.size() - 1; i >= 0; i--) {
+            Object[] o = trash.get(i);
+            if (now - (Long) o[1] > 600) {
+                try {
+                    Minecraft.getInstance().getTextureManager().release((Identifier) o[0]);
+                } catch (Throwable e) {
+                    // ignore
+                }
+                trash.remove(i);
+            }
+        }
+    }
+
+    public static final class MapTex {
+        public Identifier id;
+        public int w, h;
+
+        public void set(int[] argb, int w, int h) {
+            try {
+                BufferedImage im = new BufferedImage(w, h, BufferedImage.TYPE_INT_ARGB);
+                im.setRGB(0, 0, w, h, argb, 0, w);
+                ByteArrayOutputStream bo = new ByteArrayOutputStream();
+                ImageIO.write(im, "png", bo);
+                NativeImage ni = NativeImage.read(new ByteArrayInputStream(bo.toByteArray()));
+                DynamicTexture t = new DynamicTexture(() -> "atlasnova map", ni);
+                Identifier nid = Identifier.fromNamespaceAndPath("jmlite", "map/" + (mapCounter++));
+                Minecraft.getInstance().getTextureManager().register(nid, t);
+                if (id != null) trash.add(new Object[] {id, System.currentTimeMillis()});
+                id = nid;
+                this.w = w;
+                this.h = h;
+            } catch (Throwable e) {
+                // оставляем прошлую картинку
+            }
+        }
+
+        public void draw(GuiGraphicsExtractor g, int x, int y, int dw, int dh) {
+            if (id != null) g.blit(RenderPipelines.GUI_TEXTURED, id, x, y, 0f, 0f, dw, dh, w, h, w, h);
+        }
+
+        public void free() {
+            if (id != null) trash.add(new Object[] {id, System.currentTimeMillis()});
+            id = null;
+        }
+    }
+
+    /** Пиксельная карта: 1 пиксель = step блоков. Тени по рельефу, глубина воды, лёгкий шум как у текстур. */
+    public static int[] img(int cx, int cz, int step, int w, int h, int type, int shape) {
+        int[] o = new int[w * h];
+        Data.Sampler s = new Data.Sampler();
+        int hx = w / 2, hy = h / 2;
+        for (int j = 0; j < h; j++) {
+            for (int i = 0; i < w; i++) {
+                if (shape == 1) {
+                    float dx = (i + 0.5f - w / 2f) / (w / 2f), dy = (j + 0.5f - h / 2f) / (h / 2f);
+                    if (dx * dx + dy * dy > 1f) continue;
+                }
+                int x = cx + (i - hx) * step, z = cz + (j - hy) * step;
+                int c = s.col(x, z);
+                if (c == 0) continue;
+                int hh = s.h(x, z), hw = s.h(x - step, z), hn = s.h(x, z - step);
+                float sd = 0;
+                if (hw != MIN && hn != MIN) sd = Math.max(-4f, Math.min(4f, ((hh - hw) + (hh - hn)) * 0.8f));
+                float noise = (((x * 73856093) ^ (z * 19349663)) >>> 9 & 15) / 15f - 0.5f;
+                boolean edge = false;
+                if (type != 0) {
+                    boolean w0 = (c >>> 24) == 0xFE;
+                    int cw = s.col(x - step, z), cn = s.col(x, z - step);
+                    edge = (cw != 0 && ((cw >>> 24) == 0xFE) != w0) || (cn != 0 && ((cn >>> 24) == 0xFE) != w0)
+                            || (hw != MIN && Math.abs(hh - hw) >= 4) || (hn != MIN && Math.abs(hh - hn) >= 4);
+                }
+                o[j * w + i] = themed(type, c, sd + noise * 0.7f, edge);
+            }
+        }
+        return o;
     }
 
     // ---------- линия ----------
