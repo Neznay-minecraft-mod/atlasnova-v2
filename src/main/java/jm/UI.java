@@ -179,7 +179,7 @@ public final class UI {
             for (Jm.MobPt o : Jm.mobs) {
                 int mx = x + (int) (((o.x - bx) / step + gw / 2.0) * cp), my = y + (int) (((o.z - bz) / step + gh / 2.0) * cp);
                 if (!inShape(mx - x, my - y, pw, ph, Cfg.shape)) continue;
-                Fx.drawHead(g, o.type, mx, my, o.hostile);
+                Fx.drawHead(g, o.type, mx, my, o.hostile, 12);
             }
         }
         if (Cfg.markers) {
@@ -668,7 +668,7 @@ public final class UI {
                 for (Jm.MobPt o : Jm.mobs) {
                     int[] q = P(o.x, mc.player.getY(), o.z);
                     if (!inMap(q[0], q[1])) continue;
-                    Fx.drawHead(g, o.type, q[0], q[1], o.hostile);
+                    Fx.drawHead(g, o.type, q[0], q[1], o.hostile, 16);
                 }
             }
             if (Cfg.markers) {
