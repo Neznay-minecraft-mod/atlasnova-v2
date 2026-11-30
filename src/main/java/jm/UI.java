@@ -89,6 +89,10 @@ public final class UI {
         gX = Math.max(px - 50, Math.min(px + 50, gX));
         gZ = Math.max(pz - 50, Math.min(pz + 50, gZ));
         gY = Math.max(py - 15, Math.min(py + 16.6, gY));
+        if (!Jm.under) {
+            int hs = mc.level.getHeight(net.minecraft.world.level.levelgen.Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(gX), (int) Math.floor(gZ));
+            gY = Math.max(gY, hs + 0.5);
+        }
     }
 
     public static void ghostMarker(Minecraft mc) {
@@ -121,6 +125,11 @@ public final class UI {
             } catch (Throwable e) {
                 // не ломаем HUD
             }
+        }
+        try {
+            pathArrows(g, mc, dt.getGameTimeDeltaPartialTick(true), sw, sh);
+        } catch (Throwable e) {
+            // не ломаем HUD
         }
         if (ghostOn) {
             String h1 = "ПРИЗРАК:  WASD, Space/C — лететь сквозь блоки,  Shift — быстрее";
@@ -167,11 +176,10 @@ public final class UI {
         }
         miniTex.draw(g, x, y, gw * cp, gh * cp);
         if (Cfg.mobs) {
-            for (double[] o : Jm.mobs) {
-                int mx = x + (int) (((o[0] - bx) / step + gw / 2.0) * cp), my = y + (int) (((o[1] - bz) / step + gh / 2.0) * cp);
+            for (Jm.MobPt o : Jm.mobs) {
+                int mx = x + (int) (((o.x - bx) / step + gw / 2.0) * cp), my = y + (int) (((o.z - bz) / step + gh / 2.0) * cp);
                 if (!inShape(mx - x, my - y, pw, ph, Cfg.shape)) continue;
-                g.fill(mx - 2, my - 2, mx + 2, my + 2, 0xFF000000);
-                g.fill(mx - 1, my - 1, mx + 1, my + 1, o[2] > 0 ? 0xFFFF3030 : 0xFF40E040);
+                Fx.drawHead(g, o.type, mx, my, o.hostile);
             }
         }
         if (Cfg.markers) {
@@ -210,6 +218,39 @@ public final class UI {
         double sx = sw / 2.0 + (xc / (zc * tanH * asp)) * sw / 2.0;
         double sy = sh / 2.0 - (yc / (zc * tanH)) * sh / 2.0;
         return new double[] {sx, sy, zc};
+    }
+
+    /** Путь: стрелки прямо на нужных блоках мира (впереди по маршруту). Пройденные скрыты, при возврате снова видны. */
+    static void pathArrows(GuiGraphicsExtractor g, Minecraft mc, float pt, int sw, int sh) {
+        Data.Path3 p = Data.path;
+        if (p == null || p.x.length < 2 || !p.dim.equals(Data.dim)) return;
+        Entity cam = mc.getCameraEntity();
+        if (cam == null) return;
+        Vec3 ep = cam.getEyePosition(pt);
+        double yw = Math.toRadians(cam.getViewYRot(pt)), pc = Math.toRadians(cam.getViewXRot(pt));
+        double sy = Math.sin(yw), cy = Math.cos(yw), sp = Math.sin(pc), cp = Math.cos(pc);
+        double[] b = {-sy * cp, -sp, cy * cp, -cy, -sy, -sy * sp, cp, cy * sp};
+        double tanH = Math.tan(Math.toRadians(mc.options.fov().get()) / 2.0), asp = sw / (double) sh;
+        int best = Math.max(0, Math.min(p.x.length - 1, Data.pathBest));
+        for (int i = best + 1; i < Math.min(p.x.length - 1, best + 45); i += 2) {
+            double[] a = proj(p.x[i] + 0.5, p.y[i] + 0.03, p.z[i] + 0.5, ep, b, tanH, asp, sw, sh);
+            double[] n = proj(p.x[i + 1] + 0.5, p.y[i + 1] + 0.03, p.z[i + 1] + 0.5, ep, b, tanH, asp, sw, sh);
+            if (a == null || n == null) continue;
+            if (a[0] < -20 || a[0] > sw + 20 || a[1] < -20 || a[1] > sh + 20) continue;
+            double dx = n[0] - a[0], dy = n[1] - a[1], len = Math.sqrt(dx * dx + dy * dy);
+            if (len < 0.5) continue;
+            dx /= len;
+            dy /= len;
+            double s = Math.max(4, Math.min(16, 140 / a[2]));
+            double ppx = -dy, ppy = dx;
+            int tx = (int) (a[0] + dx * s), ty = (int) (a[1] + dy * s);
+            int lx = (int) (a[0] - dx * s * 0.6 + ppx * s * 0.8), ly = (int) (a[1] - dy * s * 0.6 + ppy * s * 0.8);
+            int rx = (int) (a[0] - dx * s * 0.6 - ppx * s * 0.8), ry = (int) (a[1] - dy * s * 0.6 - ppy * s * 0.8);
+            Fx.line(g, tx, ty, lx, ly, 0xFF000000, 4);
+            Fx.line(g, tx, ty, rx, ry, 0xFF000000, 4);
+            Fx.line(g, tx, ty, lx, ly, 0xFFFFD040, 2);
+            Fx.line(g, tx, ty, rx, ry, 0xFFFFD040, 2);
+        }
     }
 
     /** Маяки меток: луч вверх, значок, название и расстояние — прямо поверх мира. */
@@ -272,6 +313,9 @@ public final class UI {
         long lastBuildMs;
         static final int[] CELLS = {4, 3, 2};
         int bkIcon, bkColor;
+        boolean rmbPending;
+        double rmbX, rmbY;
+        final StringBuilder fX = new StringBuilder(), fY = new StringBuilder(), fZ = new StringBuilder();
         int lastSig = Integer.MIN_VALUE, lastScan = -1, frame, lastBuild;
         int mapX, mapY, mapW, mapH, cp, gw, gh, ox, oy, cols, gw3, gh3, midX, midY, baseH;
         static final int CP3 = 14;
@@ -495,6 +539,12 @@ public final class UI {
             fName.append(m.name);
             fDesc.setLength(0);
             fDesc.append(m.desc);
+            fX.setLength(0);
+            fX.append(m.x);
+            fY.setLength(0);
+            fY.append(m.y);
+            fZ.setLength(0);
+            fZ.append(m.z);
             attached.clear();
             for (String s : m.shot.split(";")) if (!s.isEmpty()) attached.add(s);
             edShots = Data.listShots();
@@ -507,6 +557,21 @@ public final class UI {
         void saveEditor() {
             em.name = fName.toString();
             em.desc = fDesc.toString();
+            try {
+                em.x = Integer.parseInt(fX.toString().trim());
+            } catch (Exception ex) {
+                // оставляем прежнее
+            }
+            try {
+                em.y = Integer.parseInt(fY.toString().trim());
+            } catch (Exception ex) {
+                // оставляем прежнее
+            }
+            try {
+                em.z = Integer.parseInt(fZ.toString().trim());
+            } catch (Exception ex) {
+                // оставляем прежнее
+            }
             em.shot = String.join(";", attached);
             if (emNew) Data.markers.add(em);
             Data.saveMeta();
@@ -600,11 +665,10 @@ public final class UI {
             }
             if (Data.pathBusy) Fx.ts(g, "ищу путь...", mapX + 6, mapY + mapH - 14, 0xFFFFFFFF);
             if (Cfg.mobs) {
-                for (double[] o : Jm.mobs) {
-                    int[] q = P(o[0], mc.player.getY(), o[1]);
+                for (Jm.MobPt o : Jm.mobs) {
+                    int[] q = P(o.x, mc.player.getY(), o.z);
                     if (!inMap(q[0], q[1])) continue;
-                    g.fill(q[0] - 2, q[1] - 2, q[0] + 2, q[1] + 2, 0xFF000000);
-                    g.fill(q[0] - 1, q[1] - 1, q[0] + 1, q[1] + 1, o[2] > 0 ? 0xFFFF3030 : 0xFF40E040);
+                    Fx.drawHead(g, o.type, q[0], q[1], o.hostile);
                 }
             }
             if (Cfg.markers) {
@@ -824,8 +888,8 @@ public final class UI {
             return true;
         }
 
-        // ---------- боковая панель метки: название, описание, значок, цвет, скриншоты ----------
-        static final int EW = 240, ETOP = 190;
+        // ---------- боковая панель метки: координаты, название, описание, значок, цвет, скриншоты ----------
+        static final int EW = 240, ETOP = 218;
 
         int edX() {
             return width - EW - 4;
@@ -833,6 +897,16 @@ public final class UI {
 
         int edRows() {
             return Math.max(1, (mapH - ETOP - 26) / 68);
+        }
+
+        StringBuilder curField() {
+            switch (fld) {
+                case 0: return fName;
+                case 1: return fDesc;
+                case 2: return fX;
+                case 3: return fY;
+                default: return fZ;
+            }
         }
 
         void label(GuiGraphicsExtractor g, String s, int x, int y) {
@@ -844,26 +918,29 @@ public final class UI {
             g.fill(x, y, x + EW, y + h, 0xF0181818);
             Fx.frame(g, x, y, EW, h, 0xFF000000);
             Fx.t(g, emNew ? "Новая метка" : "Редактирование метки", x + 6, y + 5, 0xFFFFFFFF);
-            Fx.t(g, em.x + "  " + em.y + "  " + em.z, x + 6, y + 16, 0xFF888888);
             Fx.ICONS[em.icon % Fx.ICONS.length].draw(g, x + EW - 26, y + 4, 2, 0xFF000000 | em.color);
-            label(g, "Название", x + 6, y + 28);
-            field(g, x + 6, y + 38, EW - 12, fName.toString(), "Введи название", fld == 0);
-            label(g, "Описание", x + 6, y + 60);
-            field(g, x + 6, y + 70, EW - 12, fDesc.toString(), "Введи описание", fld == 1);
-            label(g, "Значок метки (клик) и цвет луча", x + 6, y + 94);
+            label(g, "Координаты X  Y  Z (можно изменить)", x + 6, y + 18);
+            field(g, x + 6, y + 30, 72, fX.toString(), "X", fld == 2);
+            field(g, x + 84, y + 30, 72, fY.toString(), "Y", fld == 3);
+            field(g, x + 162, y + 30, 72, fZ.toString(), "Z", fld == 4);
+            label(g, "Название", x + 6, y + 54);
+            field(g, x + 6, y + 64, EW - 12, fName.toString(), "Введи название", fld == 0);
+            label(g, "Описание", x + 6, y + 86);
+            field(g, x + 6, y + 96, EW - 12, fDesc.toString(), "Введи описание", fld == 1);
+            label(g, "Значок метки (клик) и цвет луча", x + 6, y + 120);
             for (int i = 0; i < Fx.ICONS.length; i++) {
-                int ix = x + 6 + (i % 8) * 28, iy = y + 106 + (i / 8) * 26;
+                int ix = x + 6 + (i % 8) * 28, iy = y + 132 + (i / 8) * 26;
                 boolean sel = em.icon == i;
                 g.fill(ix, iy, ix + 26, iy + 24, sel ? 0xFF3A6EA5 : 0xFF2E2E2E);
                 if (sel) Fx.frame(g, ix, iy, 26, 24, 0xFFFFFFFF);
                 Fx.ICONS[i].draw(g, ix + 5, iy + 4, 2, 0xFF000000 | em.color);
             }
             for (int i = 0; i < PRESET.length; i++) {
-                int sx = x + 6 + i * 23, sy = y + 162;
+                int sx = x + 6 + i * 23, sy = y + 186;
                 g.fill(sx, sy, sx + 21, sy + 12, PRESET[i]);
                 Fx.frame(g, sx, sy, 21, 12, (em.color & 0xFFFFFF) == (PRESET[i] & 0xFFFFFF) ? 0xFFFFFFFF : 0xFF000000);
             }
-            label(g, "Скриншоты F2 — клик: прикрепить (" + attached.size() + "/6)", x + 6, y + 178);
+            label(g, "Скриншоты F2 — клик: прикрепить (" + attached.size() + "/6)", x + 6, y + 202);
             if (Data.galleryDirty) {
                 edShots = Data.listShots();
                 Data.galleryDirty = false;
@@ -916,13 +993,16 @@ public final class UI {
 
         boolean clickMarker(double mx, double my, int b) {
             int x = edX(), y = mapY, h = mapH;
-            if (hit(mx, my, x + 6, y + 38, EW - 12, 18)) fld = 0;
-            else if (hit(mx, my, x + 6, y + 70, EW - 12, 18)) fld = 1;
+            if (hit(mx, my, x + 6, y + 30, 72, 18)) fld = 2;
+            else if (hit(mx, my, x + 84, y + 30, 72, 18)) fld = 3;
+            else if (hit(mx, my, x + 162, y + 30, 72, 18)) fld = 4;
+            else if (hit(mx, my, x + 6, y + 64, EW - 12, 18)) fld = 0;
+            else if (hit(mx, my, x + 6, y + 96, EW - 12, 18)) fld = 1;
             for (int i = 0; i < Fx.ICONS.length; i++) {
-                if (hit(mx, my, x + 6 + (i % 8) * 28, y + 106 + (i / 8) * 26, 26, 24)) em.icon = i;
+                if (hit(mx, my, x + 6 + (i % 8) * 28, y + 132 + (i / 8) * 26, 26, 24)) em.icon = i;
             }
             for (int i = 0; i < PRESET.length; i++) {
-                if (hit(mx, my, x + 6 + i * 23, y + 162, 21, 12)) em.color = PRESET[i];
+                if (hit(mx, my, x + 6 + i * 23, y + 186, 21, 12)) em.color = PRESET[i];
             }
             int rows = edRows();
             for (int r = 0; r < rows; r++) {
@@ -1036,7 +1116,10 @@ public final class UI {
         public boolean mouseClicked(MouseButtonEvent e, boolean dbl) {
             double mx = e.x(), my = e.y();
             int b = e.button();
-            if (b == 0) lmb = true;
+            if (b == 0) {
+                lmb = true;
+                rmbPending = false;
+            }
             if (b == 1) rmb = true;
             if (panel == Panel.VIEWER) {
                 panel = Panel.GALLERY;
@@ -1063,6 +1146,11 @@ public final class UI {
             }
             if (b != 0) {
                 panning = true;
+                if (b == 1 && !lmb && !d3()) {
+                    rmbPending = true;
+                    rmbX = mx;
+                    rmbY = my;
+                }
                 return true;
             }
             if (d3() && tool != Tool.NONE) {
@@ -1133,7 +1221,14 @@ public final class UI {
         public boolean mouseReleased(MouseButtonEvent e) {
             int b = e.button();
             if (b == 0) lmb = false;
-            if (b == 1) rmb = false;
+            if (b == 1) {
+                rmb = false;
+                if (rmbPending && panel == Panel.NONE) {
+                    rmbPending = false;
+                    double rbx = toBX(rmbX), rbz = toBZ(rmbY);
+                    newMarker(rbx, rbz, surfaceY(rbx, rbz));
+                }
+            }
             if (b == 0) {
                 curStroke = null;
                 pen.release();
@@ -1145,6 +1240,7 @@ public final class UI {
         @Override
         public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
             double mx = e.x(), my = e.y();
+            if (rmbPending && (Math.abs(mx - rmbX) > 3 || Math.abs(my - rmbY) > 3)) rmbPending = false;
             if (panel != Panel.NONE) return true;
             if (pen.active()) {
                 pen.move((int) mx, (int) my);
@@ -1210,11 +1306,11 @@ public final class UI {
                 return true;
             }
             if (panel == Panel.MARKER) {
-                StringBuilder sb = fld == 0 ? fName : fDesc;
+                StringBuilder sb = curField();
                 if (k == 259 && sb.length() > 0) sb.setLength(sb.length() - 1);
-                else if (k == 258) fld = 1 - fld;
+                else if (k == 258) fld = (fld + 1) % 5;
                 else if (k == 257 || k == 335) {
-                    if (fld == 0) fld = 1;
+                    if (fld < 4) fld++;
                     else saveEditor();
                 }
                 return true;
@@ -1240,8 +1336,10 @@ public final class UI {
         public boolean charTyped(CharacterEvent e) {
             if (panel == Panel.MARKER) {
                 int c = e.codepoint();
-                StringBuilder sb = fld == 0 ? fName : fDesc;
-                if (c >= 32 && c != 127 && sb.length() < (fld == 0 ? 32 : 120)) sb.appendCodePoint(c);
+                StringBuilder sb = curField();
+                if (fld >= 2) {
+                    if (((c >= '0' && c <= '9') || (c == '-' && sb.length() == 0)) && sb.length() < 8) sb.appendCodePoint(c);
+                } else if (c >= 32 && c != 127 && sb.length() < (fld == 0 ? 32 : 120)) sb.appendCodePoint(c);
             }
             return true;
         }
