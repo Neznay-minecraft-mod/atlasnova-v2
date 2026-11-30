@@ -270,76 +270,52 @@ public final class Data {
         return (rr << 16) | (gg << 8) | bb;
     }
 
-    // ---------- головы мобов для карты ----------
-    static final Map<String, int[]> HEADS = new ConcurrentHashMap<>();
+    // ---------- головы мобов: берутся прямо из текстур игры ----------
+    public static final class HeadInfo {
+        public Identifier id;
+        public int u, v, w, h, tw, th;
+    }
 
-    public static int[] headOf(String type) {
-        int[] h = HEADS.get(type);
+    static final Map<String, HeadInfo> HEADS = new ConcurrentHashMap<>();
+    static final HeadInfo NONE = new HeadInfo();
+
+    public static HeadInfo headOf(String type) {
+        HeadInfo h = HEADS.get(type);
         if (h == null) {
             h = makeHead(type);
             HEADS.put(type, h);
         }
-        return h.length == 0 ? null : h;
+        return h == NONE ? null : h;
     }
 
-    static int[] makeHead(String t) {
-        int[] uv = null;
+    static HeadInfo makeHead(String t) {
+        int[] uv = null; // область лица в текстуре шириной 64
         switch (t) {
-            case "zombie": case "husk": case "drowned": case "skeleton": case "stray": case "creeper": case "enderman": case "pig":
-                uv = new int[] {8, 8, 8, 8};
-                break;
-            case "cow": case "mooshroom":
-                uv = new int[] {6, 6, 8, 8};
-                break;
-            case "sheep":
-                uv = new int[] {8, 8, 6, 6};
-                break;
-            case "chicken":
-                uv = new int[] {3, 3, 4, 6};
-                break;
-            case "spider":
-                uv = new int[] {40, 12, 8, 8};
-                break;
-            default:
-                break;
+            case "cow": case "mooshroom": uv = new int[] {6, 6, 8, 8}; break;
+            case "sheep": uv = new int[] {8, 8, 6, 6}; break;
+            case "chicken": uv = new int[] {3, 3, 4, 6}; break;
+            case "spider": case "cave_spider": uv = new int[] {40, 12, 8, 8}; break;
+            case "villager": case "zombie_villager": case "witch": case "pillager": case "vindicator": case "evoker": case "illusioner": uv = new int[] {8, 10, 8, 10}; break;
+            case "wolf": uv = new int[] {4, 4, 6, 6}; break;
+            default: break;
         }
-        String[] tries = {t + "/" + t, t + "/temperate_" + t, t + "/" + t + "_temperate", t, "zombie/" + t, "skeleton/" + t};
-        BufferedImage im = null;
+        String[] tries = {t + "/" + t, t + "/temperate_" + t, t + "/" + t + "_temperate", t, "zombie/" + t, "skeleton/" + t, t + "/" + t + "_default"};
         for (String n : tries) {
-            im = readTex("entity", n);
-            if (im != null) break;
+            BufferedImage im = readTex("entity", n);
+            if (im == null) continue;
+            HeadInfo hi = new HeadInfo();
+            hi.id = Identifier.fromNamespaceAndPath("minecraft", "textures/entity/" + n + ".png");
+            hi.tw = im.getWidth();
+            hi.th = im.getHeight();
+            int[] r = uv != null ? uv : new int[] {8, 8, 8, 8};
+            float sc = hi.tw / 64f;
+            hi.u = Math.round(r[0] * sc);
+            hi.v = Math.round(r[1] * sc);
+            hi.w = Math.max(1, Math.round(r[2] * sc));
+            hi.h = Math.max(1, Math.round(r[3] * sc));
+            return hi;
         }
-        if (im == null) return new int[0];
-        int[] px = new int[64];
-        if (uv != null) {
-            for (int j = 0; j < 8; j++) {
-                for (int i = 0; i < 8; i++) {
-                    int sx = Math.min(im.getWidth() - 1, uv[0] + i * uv[2] / 8), sy = Math.min(im.getHeight() - 1, uv[1] + j * uv[3] / 8);
-                    int v = im.getRGB(sx, sy);
-                    px[j * 8 + i] = (v >>> 24) < 40 ? 0xFF808080 : (0xFF000000 | (v & 0xFFFFFF));
-                }
-            }
-        } else {
-            long sr = 0, sg = 0, sb = 0, cnt = 0;
-            for (int y = 0; y < im.getHeight(); y++) {
-                for (int x = 0; x < im.getWidth(); x++) {
-                    int v = im.getRGB(x, y);
-                    if ((v >>> 24) < 40) continue;
-                    sr += (v >> 16) & 255;
-                    sg += (v >> 8) & 255;
-                    sb += v & 255;
-                    cnt++;
-                }
-            }
-            if (cnt == 0) return new int[0];
-            int c = 0xFF000000 | (((int) (sr / cnt)) << 16) | (((int) (sg / cnt)) << 8) | (int) (sb / cnt);
-            java.util.Arrays.fill(px, c);
-            px[2 * 8 + 2] = 0xFF101010;
-            px[2 * 8 + 5] = 0xFF101010;
-            px[5 * 8 + 3] = 0xFF303030;
-            px[5 * 8 + 4] = 0xFF303030;
-        }
-        return px;
+        return NONE;
     }
 
     // ---------- скан мира ----------
