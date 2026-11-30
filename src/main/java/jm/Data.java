@@ -31,6 +31,7 @@ import net.fabricmc.loader.api.FabricLoader;
 import net.minecraft.client.Minecraft;
 import net.minecraft.client.multiplayer.ClientLevel;
 import net.minecraft.client.renderer.texture.DynamicTexture;
+import net.minecraft.client.renderer.BiomeColors;
 import net.minecraft.core.BlockPos;
 import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.world.level.block.Block;
@@ -101,6 +102,7 @@ public final class Data {
     public static final List<Marker> markers = new ArrayList<>();
     public static final List<Stroke> strokes = new ArrayList<>();
     public static volatile Path3 path;
+    public static volatile int pathBest;
     public static volatile boolean pathBusy;
     public static volatile int scanVer;
     public static volatile boolean galleryDirty = true;
@@ -195,56 +197,54 @@ public final class Data {
     // ---------- цвета блоков из настоящих текстур ----------
     static final Map<Block, Integer> BCOL = new ConcurrentHashMap<>();
 
-    static int tintOf(String p) {
-        if (p.equals("grass_block") || p.equals("short_grass") || p.equals("tall_grass") || p.equals("fern") || p.equals("large_fern") || p.equals("sugar_cane")) return 0x91BD59;
-        if (p.equals("birch_leaves")) return 0x80A755;
-        if (p.equals("spruce_leaves")) return 0x619961;
-        if (p.endsWith("oak_leaves") || p.equals("jungle_leaves") || p.equals("acacia_leaves") || p.equals("mangrove_leaves") || p.equals("vine") || p.equals("lily_pad")) return 0x59AE30;
+    /** 0 нет, 1 трава (биом), 2 листва (биом), 3 берёза, 4 ель. */
+    static int tintKind(String p) {
+        if (p.equals("grass_block") || p.equals("short_grass") || p.equals("tall_grass") || p.equals("fern") || p.equals("large_fern") || p.equals("sugar_cane")) return 1;
+        if (p.equals("birch_leaves")) return 3;
+        if (p.equals("spruce_leaves")) return 4;
+        if (p.endsWith("oak_leaves") || p.equals("jungle_leaves") || p.equals("acacia_leaves") || p.equals("mangrove_leaves") || p.equals("vine") || p.equals("lily_pad")) return 2;
         return 0;
     }
 
+    static BufferedImage readTex(String dir, String n) {
+        try {
+            java.util.Optional<net.minecraft.server.packs.resources.Resource> r = Minecraft.getInstance().getResourceManager()
+                    .getResource(Identifier.fromNamespaceAndPath("minecraft", "textures/" + dir + "/" + n + ".png"));
+            if (r.isEmpty()) return null;
+            try (java.io.InputStream in = r.get().open()) {
+                return ImageIO.read(in);
+            }
+        } catch (Throwable e) {
+            return null;
+        }
+    }
+
+    /** Средний цвет текстуры блока (без оттенка биома). */
     static int texColor(String p, BlockState st, ClientLevel lv, BlockPos pos) {
         String[] cand = {p + "_top", p, p + "_side", p + "_front"};
         for (String n : cand) {
-            try {
-                java.util.Optional<net.minecraft.server.packs.resources.Resource> r = Minecraft.getInstance().getResourceManager()
-                        .getResource(Identifier.fromNamespaceAndPath("minecraft", "textures/block/" + n + ".png"));
-                if (r.isEmpty()) continue;
-                try (java.io.InputStream in = r.get().open()) {
-                    BufferedImage im = ImageIO.read(in);
-                    if (im == null) continue;
-                    int w = im.getWidth(), h = Math.min(im.getHeight(), w);
-                    long sr = 0, sg = 0, sb = 0, cnt = 0;
-                    for (int y = 0; y < h; y++) {
-                        for (int x = 0; x < w; x++) {
-                            int v = im.getRGB(x, y);
-                            if ((v >>> 24) < 40) continue;
-                            sr += (v >> 16) & 255;
-                            sg += (v >> 8) & 255;
-                            sb += v & 255;
-                            cnt++;
-                        }
-                    }
-                    if (cnt == 0) continue;
-                    int rr = (int) (sr / cnt), gg = (int) (sg / cnt), bb = (int) (sb / cnt);
-                    int tint = tintOf(p);
-                    if (tint != 0) {
-                        float gain = p.contains("leaves") || p.equals("vine") || p.equals("lily_pad") ? 1.35f : 1.5f;
-                        rr = Math.min(255, (int) (rr * ((tint >> 16) & 255) / 255f * gain));
-                        gg = Math.min(255, (int) (gg * ((tint >> 8) & 255) / 255f * gain));
-                        bb = Math.min(255, (int) (bb * (tint & 255) / 255f * gain));
-                    }
-                    return (rr << 16) | (gg << 8) | bb;
+            BufferedImage im = readTex("block", n);
+            if (im == null) continue;
+            int w = im.getWidth(), h = Math.min(im.getHeight(), w);
+            long sr = 0, sg = 0, sb = 0, cnt = 0;
+            for (int y = 0; y < h; y++) {
+                for (int x = 0; x < w; x++) {
+                    int v = im.getRGB(x, y);
+                    if ((v >>> 24) < 40) continue;
+                    sr += (v >> 16) & 255;
+                    sg += (v >> 8) & 255;
+                    sb += v & 255;
+                    cnt++;
                 }
-            } catch (Throwable e) {
-                // пробуем следующий вариант
             }
+            if (cnt == 0) continue;
+            return (((int) (sr / cnt)) << 16) | (((int) (sg / cnt)) << 8) | (int) (sb / cnt);
         }
         int rgb = st.getMapColor(lv, pos).col;
         return rgb == 0 ? 0x707070 : (rgb & 0xFFFFFF);
     }
 
-    /** Руды на карте скрыты: вместо них камень или глубинный сланец (в аду — незерак). */
+    /** Цвет блока: текстура * оттенок биома. Руды скрыты (камень / глубинный сланец / незерак). */
     static int blockColor(BlockState st, ClientLevel lv, BlockPos pos, int y, boolean nether) {
         Block b = st.getBlock();
         String p = BuiltInRegistries.BLOCK.getKey(b).getPath();
@@ -253,10 +253,93 @@ public final class Data {
             return y < 0 ? 0x4D4D4F : 0x7D7D7D;
         }
         Integer c = BCOL.get(b);
-        if (c != null) return c;
-        int col = texColor(p, st, lv, pos);
-        BCOL.put(b, col);
-        return col;
+        if (c == null) {
+            c = texColor(p, st, lv, pos);
+            BCOL.put(b, c);
+        }
+        int kind = tintKind(p);
+        if (kind == 0) return c;
+        int t;
+        if (kind == 1) t = BiomeColors.getAverageGrassColor(lv, pos);
+        else if (kind == 2) t = BiomeColors.getAverageFoliageColor(lv, pos);
+        else t = kind == 3 ? 0x80A755 : 0x619961;
+        float gain = kind == 1 ? 1.5f : 1.35f;
+        int rr = Math.min(255, (int) (((c >> 16) & 255) * ((t >> 16) & 255) / 255f * gain));
+        int gg = Math.min(255, (int) (((c >> 8) & 255) * ((t >> 8) & 255) / 255f * gain));
+        int bb = Math.min(255, (int) ((c & 255) * (t & 255) / 255f * gain));
+        return (rr << 16) | (gg << 8) | bb;
+    }
+
+    // ---------- головы мобов для карты ----------
+    static final Map<String, int[]> HEADS = new ConcurrentHashMap<>();
+
+    public static int[] headOf(String type) {
+        int[] h = HEADS.get(type);
+        if (h == null) {
+            h = makeHead(type);
+            HEADS.put(type, h);
+        }
+        return h.length == 0 ? null : h;
+    }
+
+    static int[] makeHead(String t) {
+        int[] uv = null;
+        switch (t) {
+            case "zombie": case "husk": case "drowned": case "skeleton": case "stray": case "creeper": case "enderman": case "pig":
+                uv = new int[] {8, 8, 8, 8};
+                break;
+            case "cow": case "mooshroom":
+                uv = new int[] {6, 6, 8, 8};
+                break;
+            case "sheep":
+                uv = new int[] {8, 8, 6, 6};
+                break;
+            case "chicken":
+                uv = new int[] {3, 3, 4, 6};
+                break;
+            case "spider":
+                uv = new int[] {40, 12, 8, 8};
+                break;
+            default:
+                break;
+        }
+        String[] tries = {t + "/" + t, t + "/temperate_" + t, t + "/" + t + "_temperate", t, "zombie/" + t, "skeleton/" + t};
+        BufferedImage im = null;
+        for (String n : tries) {
+            im = readTex("entity", n);
+            if (im != null) break;
+        }
+        if (im == null) return new int[0];
+        int[] px = new int[64];
+        if (uv != null) {
+            for (int j = 0; j < 8; j++) {
+                for (int i = 0; i < 8; i++) {
+                    int sx = Math.min(im.getWidth() - 1, uv[0] + i * uv[2] / 8), sy = Math.min(im.getHeight() - 1, uv[1] + j * uv[3] / 8);
+                    int v = im.getRGB(sx, sy);
+                    px[j * 8 + i] = (v >>> 24) < 40 ? 0xFF808080 : (0xFF000000 | (v & 0xFFFFFF));
+                }
+            }
+        } else {
+            long sr = 0, sg = 0, sb = 0, cnt = 0;
+            for (int y = 0; y < im.getHeight(); y++) {
+                for (int x = 0; x < im.getWidth(); x++) {
+                    int v = im.getRGB(x, y);
+                    if ((v >>> 24) < 40) continue;
+                    sr += (v >> 16) & 255;
+                    sg += (v >> 8) & 255;
+                    sb += v & 255;
+                    cnt++;
+                }
+            }
+            if (cnt == 0) return new int[0];
+            int c = 0xFF000000 | (((int) (sr / cnt)) << 16) | (((int) (sg / cnt)) << 8) | (int) (sb / cnt);
+            java.util.Arrays.fill(px, c);
+            px[2 * 8 + 2] = 0xFF101010;
+            px[2 * 8 + 5] = 0xFF101010;
+            px[5 * 8 + 3] = 0xFF303030;
+            px[5 * 8 + 4] = 0xFF303030;
+        }
+        return px;
     }
 
     // ---------- скан мира ----------
@@ -269,7 +352,7 @@ public final class Data {
             cur.put(k, t);
         }
         BlockPos.MutableBlockPos mp = new BlockPos.MutableBlockPos();
-        int layerTop = Math.floorDiv(py, 16) * 16 + 15, layerBot = layerTop - 15;
+        int layerTop = py + 8, layerBot = py - 40;
         for (int z0 = 0; z0 < 16; z0++) {
             for (int x0 = 0; x0 < 16; x0++) {
                 int x = cx * 16 + x0, z = cz * 16 + z0;
@@ -304,7 +387,7 @@ public final class Data {
                     int dd = 0;
                     while (dd < 12 && !lv.getBlockState(mp.set(x, y - dd - 1, z)).getFluidState().isEmpty()) dd++;
                     if (st.getFluidState().is(FluidTags.WATER)) {
-                        col = 0xFE000000 | Fx.mul(0x3F76E4, 1f - Math.min(dd, 12) * 0.04f);
+                        col = 0xFE000000 | Fx.mul(BiomeColors.getAverageWaterColor(lv, mp.set(x, y, z)) & 0xFFFFFF, 1f - Math.min(dd, 12) * 0.04f);
                     } else {
                         col = 0xFE000000 | 0xD8561B;
                     }
