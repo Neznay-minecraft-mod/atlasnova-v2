@@ -12,7 +12,7 @@ import net.fabricmc.fabric.api.client.rendering.v1.hud.HudElementRegistry;
 import net.fabricmc.fabric.api.client.rendering.v1.hud.VanillaHudElements;
 import net.minecraft.client.KeyMapping;
 import net.minecraft.client.Minecraft;
-import net.minecraft.core.particles.ParticleTypes;
+import net.minecraft.core.registries.BuiltInRegistries;
 import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Mob;
@@ -25,7 +25,13 @@ import org.lwjgl.glfw.GLFW;
 public class Jm implements ClientModInitializer {
     public static KeyMapping openKey, miniKey;
     /** Мобы рядом: {x, z, 1=враждебный / 0=мирный}. Игроков тут нет специально. */
-    public static final List<double[]> mobs = new ArrayList<>();
+    public static final class MobPt {
+        public double x, z;
+        public boolean hostile;
+        public String type = "";
+    }
+
+    public static final List<MobPt> mobs = new ArrayList<>();
     static boolean greeted, under, nether, enterWas;
     static int tick, ringR = -1, scanIdx, nearIdx;
     static final List<int[]> ring = new ArrayList<>();
@@ -115,7 +121,7 @@ public class Jm implements ClientModInitializer {
         nether = dn.contains("nether");
         int hm = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(mc.player.getX()), (int) Math.floor(mc.player.getZ()));
         under = nether || (mc.player.getY() < hm - 6 && !mc.level.canSeeSky(mc.player.blockPosition()));
-        Data.enter(worldKey(mc), dn, under ? "#c" + Math.floorDiv((int) Math.floor(mc.player.getY()), 16) : "");
+        Data.enter(worldKey(mc), dn, under ? "#c" + Math.floorDiv((int) Math.floor(mc.player.getY()) + 64, 150) : "");
 
         if (Cfg.scan && tick % 3 == 0) scanNext(mc);
         if (tick % 10 == 0) updateMobs(mc);
@@ -161,16 +167,21 @@ public class Jm implements ClientModInitializer {
         double r = 96;
         List<Mob> l = mc.level.getEntitiesOfClass(Mob.class, new AABB(px - r, py - 48, pz - r, px + r, py + 48, pz + r));
         for (Mob m : l) {
-            boolean hostile = m.getType().getCategory() == MobCategory.MONSTER;
-            mobs.add(new double[] {m.getX(), m.getZ(), hostile ? 1 : 0});
-            if (mobs.size() >= 200) break;
+            MobPt o = new MobPt();
+            o.x = m.getX();
+            o.z = m.getZ();
+            o.hostile = m.getType().getCategory() == MobCategory.MONSTER;
+            o.type = BuiltInRegistries.ENTITY_TYPE.getKey(m.getType()).getPath();
+            mobs.add(o);
+            if (mobs.size() >= 120) break;
         }
     }
 
+    /** Следим, где мы на маршруте (стрелки рисует HUD), и убираем путь, когда дошли. */
     static void particles(Minecraft mc) {
-        double px = mc.player.getX(), pz = mc.player.getZ();
         Data.Path3 p = Data.path;
         if (p == null || p.x.length < 2 || !p.dim.equals(Data.dim)) return;
+        double px = mc.player.getX(), pz = mc.player.getZ();
         int best = 0;
         double bd = Double.MAX_VALUE;
         for (int i = 0; i < p.x.length; i++) {
@@ -181,22 +192,10 @@ public class Jm implements ClientModInitializer {
                 best = i;
             }
         }
+        Data.pathBest = best;
         if (best >= p.x.length - 3 && bd < 9) {
             Data.path = null;
             mc.player.sendSystemMessage(Component.literal("Atlas Nova: вы пришли к цели"));
-            return;
-        }
-        // стрелки показываем только впереди по маршруту; пройденные скрываются, при возврате появляются снова
-        for (int i = best + 1; i < Math.min(p.x.length - 1, best + 36); i += 3) {
-            double dx = Integer.signum(p.x[i + 1] - p.x[i]), dz = Integer.signum(p.z[i + 1] - p.z[i]);
-            if (dx == 0 && dz == 0) continue;
-            double len = Math.sqrt(dx * dx + dz * dz);
-            dx /= len;
-            dz /= len;
-            double cx = p.x[i] + 0.5, cz = p.z[i] + 0.5, y = p.y[i] + 0.15;
-            mc.level.addParticle(ParticleTypes.END_ROD, cx + dx * 0.35, y, cz + dz * 0.35, 0, 0, 0);
-            mc.level.addParticle(ParticleTypes.END_ROD, cx - dx * 0.15 - dz * 0.28, y, cz - dz * 0.15 + dx * 0.28, 0, 0, 0);
-            mc.level.addParticle(ParticleTypes.END_ROD, cx - dx * 0.15 + dz * 0.28, y, cz - dz * 0.15 - dx * 0.28, 0, 0, 0);
         }
     }
 }
