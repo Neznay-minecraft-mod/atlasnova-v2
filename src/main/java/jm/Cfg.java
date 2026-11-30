@@ -22,7 +22,7 @@ public final class Cfg {
     public static final int[] RADII = {3, 5, 8};
     public static final int[] CELL = {8, 6, 5};
 
-    public static int type = 0, shape = 0, corner = 1, size = 1, zoom = 1, quality = 1, radius = 1;
+    public static int type = 0, shape = 0, corner = 1, size = 1, zoom = 0, quality = 1, radius = 1;
     public static boolean mini = true, mobs = true, markers = true, beacons = true, scan = true, coords = true, labels = true;
 
     public static void load() {
@@ -37,7 +37,7 @@ public final class Cfg {
             shape = gi(p, "shape", shape, 2);
             corner = gi(p, "corner", corner, 3);
             size = gi(p, "size", size, 2);
-            zoom = gi(p, "zoom", zoom, 3);
+            zoom = gi(p, "zoom2", zoom, 3);
             quality = gi(p, "quality", quality, 2);
             radius = gi(p, "radius", radius, 2);
             mini = gb(p, "mini", mini);
@@ -60,7 +60,7 @@ public final class Cfg {
             p.setProperty("shape", "" + shape);
             p.setProperty("corner", "" + corner);
             p.setProperty("size", "" + size);
-            p.setProperty("zoom", "" + zoom);
+            p.setProperty("zoom2", "" + zoom);
             p.setProperty("quality", "" + quality);
             p.setProperty("radius", "" + radius);
             p.setProperty("mini", "" + mini);
