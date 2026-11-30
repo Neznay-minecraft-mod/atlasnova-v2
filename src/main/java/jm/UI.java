@@ -26,12 +26,11 @@ public final class UI {
     }
 
     // =====================================================================
-    //                      ПРИЗРАК (свободная камера в мире)
+    //          ПРИЗРАК: свободная камера (мышь крутит как обычно)
     // =====================================================================
     public static boolean ghostOn;
     static Entity ghostCam;
-    static double gX, gY, gZ;
-    static float gYaw, gPitch;
+    static double gX, gY, gZ, gPX, gPY, gPZ;
 
     public static void ghostBegin() {
         Minecraft mc = Minecraft.getInstance();
@@ -41,12 +40,13 @@ public final class UI {
             gX = mc.player.getX();
             gY = mc.player.getEyeY();
             gZ = mc.player.getZ();
-            gYaw = mc.player.getYRot();
-            gPitch = mc.player.getXRot();
+            gPX = gX;
+            gPY = gY;
+            gPZ = gZ;
         }
-        applyCam();
-        mc.setCameraEntity(ghostCam);
         ghostOn = true;
+        ghostFrame(mc, 1f);
+        mc.setCameraEntity(ghostCam);
     }
 
     public static void ghostEnd() {
@@ -56,115 +56,49 @@ public final class UI {
         ghostCam = null;
     }
 
-    static void applyCam() {
-        if (ghostCam == null) return;
-        ghostCam.setPos(gX, gY - ghostCam.getEyeHeight(), gZ);
-        ghostCam.setYRot(gYaw);
-        ghostCam.setXRot(gPitch);
+    /** Каждый кадр: камера-призрак стоит в интерполированной позиции, смотрит туда же, куда игрок. */
+    public static void ghostFrame(Minecraft mc, float pt) {
+        if (!ghostOn || ghostCam == null || mc.player == null) return;
+        double x = gPX + (gX - gPX) * pt, y = gPY + (gY - gPY) * pt, z = gPZ + (gZ - gPZ) * pt;
+        ghostCam.setPos(x, y - ghostCam.getEyeHeight(), z);
+        ghostCam.setYRot(mc.player.getYRot());
+        ghostCam.setXRot(mc.player.getXRot());
         ghostCam.setOldPosAndRot();
     }
 
-    public static final class GhostScreen extends Screen {
-        final Set<Integer> down = new java.util.HashSet<>();
-        long lastNs;
+    /** Раз в тик: полёт сквозь блоки. Область 100x100 вокруг игрока, по высоте +-15. */
+    public static void ghostStep(Minecraft mc, boolean w, boolean a, boolean s, boolean d, boolean up, boolean dn, boolean fast) {
+        gPX = gX;
+        gPY = gY;
+        gPZ = gZ;
+        double yw = Math.toRadians(mc.player.getYRot()), pc = Math.toRadians(mc.player.getXRot());
+        double sy = Math.sin(yw), cy = Math.cos(yw), sp = Math.sin(pc), cp = Math.cos(pc);
+        double fx = -sy * cp, fy = -sp, fz = cy * cp, rx = -cy, rz = -sy;
+        double mx = 0, my = 0, mz = 0;
+        if (w) { mx += fx; my += fy; mz += fz; }
+        if (s) { mx -= fx; my -= fy; mz -= fz; }
+        if (d) { mx += rx; mz += rz; }
+        if (a) { mx -= rx; mz -= rz; }
+        if (up) my += 1;
+        if (dn) my -= 1;
+        double v = 0.45 * (fast ? 4 : 1);
+        gX += mx * v;
+        gY += my * v;
+        gZ += mz * v;
+        double px = mc.player.getX(), py = mc.player.getY(), pz = mc.player.getZ();
+        gX = Math.max(px - 50, Math.min(px + 50, gX));
+        gZ = Math.max(pz - 50, Math.min(pz + 50, gZ));
+        gY = Math.max(py - 15, Math.min(py + 16.6, gY));
+    }
 
-        public GhostScreen() {
-            super(Component.literal("Atlas Nova - призрак"));
-        }
-
-        @Override
-        public boolean isPauseScreen() {
-            return false;
-        }
-
-        @Override
-        public void extractRenderState(GuiGraphicsExtractor g, int mx, int my, float dt) {
-            long now = System.nanoTime();
-            double dts = lastNs == 0 ? 0.016 : (now - lastNs) / 1e9;
-            lastNs = now;
-            if (dts > 0.1) dts = 0.1;
-            double yw = Math.toRadians(gYaw), pc = Math.toRadians(gPitch);
-            double sy = Math.sin(yw), cy = Math.cos(yw), sp = Math.sin(pc), cp = Math.cos(pc);
-            double fx = -sy * cp, fy = -sp, fz = cy * cp, rx = -cy, rz = -sy;
-            double mxv = 0, myv = 0, mzv = 0;
-            if (down.contains(87)) { mxv += fx; myv += fy; mzv += fz; }
-            if (down.contains(83)) { mxv -= fx; myv -= fy; mzv -= fz; }
-            if (down.contains(68)) { mxv += rx; mzv += rz; }
-            if (down.contains(65)) { mxv -= rx; mzv -= rz; }
-            if (down.contains(32)) myv += 1;
-            if (down.contains(67)) myv -= 1;
-            double sp2 = 9 * (down.contains(340) ? 4 : 1) * dts;
-            gX += mxv * sp2;
-            gY += myv * sp2;
-            gZ += mzv * sp2;
-            applyCam();
-            int cxs = width / 2, cys = height / 2;
-            g.fill(cxs - 4, cys, cxs + 5, cys + 1, 0x90FFFFFF);
-            g.fill(cxs, cys - 4, cxs + 1, cys + 5, 0x90FFFFFF);
-            String h1 = "ПРИЗРАК:  WASD — лететь,  Shift — быстрее,  Space/C — вверх/вниз";
-            String h2 = "Зажми мышь и тяни — смотреть,  Enter — поставить метку здесь,  Esc — выйти";
-            g.fill(0, height - 30, width, height, 0x90000000);
-            Fx.ts(g, h1, (width - Fx.w(h1)) / 2, height - 26, 0xFFFFFFFF);
-            Fx.ts(g, h2, (width - Fx.w(h2)) / 2, height - 14, 0xFFCCCCCC);
-            String c = (int) Math.floor(gX) + "  " + (int) Math.floor(gY) + "  " + (int) Math.floor(gZ);
-            Fx.ts(g, c, (width - Fx.w(c)) / 2, 6, 0xFFFFFFFF);
-        }
-
-        @Override
-        public boolean keyPressed(KeyEvent e) {
-            int k = e.key();
-            if (k == 256) {
-                onClose();
-                return true;
-            }
-            if (k == 257 || k == 335) {
-                Data.Marker m = new Data.Marker();
-                m.x = (int) Math.floor(gX);
-                m.y = (int) Math.floor(gY);
-                m.z = (int) Math.floor(gZ);
-                m.dim = Data.dim;
-                m.color = PRESET[Data.markers.size() % PRESET.length];
-                down.clear();
-                Minecraft.getInstance().gui.setScreen(new MapScreen(m, this));
-                return true;
-            }
-            down.add(k);
-            return true;
-        }
-
-        @Override
-        public boolean keyReleased(KeyEvent e) {
-            down.remove(e.key());
-            return true;
-        }
-
-        @Override
-        public boolean mouseClicked(MouseButtonEvent e, boolean dbl) {
-            return true;
-        }
-
-        @Override
-        public boolean mouseReleased(MouseButtonEvent e) {
-            return true;
-        }
-
-        @Override
-        public boolean mouseDragged(MouseButtonEvent e, double dx, double dy) {
-            gYaw += (float) dx * 0.2f;
-            gPitch = Math.max(-90f, Math.min(90f, gPitch + (float) dy * 0.2f));
-            return true;
-        }
-
-        @Override
-        public boolean charTyped(CharacterEvent e) {
-            return true;
-        }
-
-        @Override
-        public void onClose() {
-            ghostEnd();
-            Minecraft.getInstance().gui.setScreen(null);
-        }
+    public static void ghostMarker(Minecraft mc) {
+        Data.Marker m = new Data.Marker();
+        m.x = (int) Math.floor(gX);
+        m.y = (int) Math.floor(gY);
+        m.z = (int) Math.floor(gZ);
+        m.dim = Data.dim;
+        m.color = PRESET[Data.markers.size() % PRESET.length];
+        mc.gui.setScreen(new MapScreen(m));
     }
 
     // =====================================================================
@@ -177,6 +111,7 @@ public final class UI {
     public static void hud(GuiGraphicsExtractor g, DeltaTracker dt) {
         Minecraft mc = Minecraft.getInstance();
         if (mc.player == null || mc.level == null) return;
+        ghostFrame(mc, dt.getGameTimeDeltaPartialTick(true));
         if (mc.gui.screen() instanceof MapScreen) return;
         Fx.flushTrash();
         int sw = mc.getWindow().getGuiScaledWidth(), sh = mc.getWindow().getGuiScaledHeight();
@@ -186,6 +121,13 @@ public final class UI {
             } catch (Throwable e) {
                 // не ломаем HUD
             }
+        }
+        if (ghostOn) {
+            String h1 = "ПРИЗРАК:  WASD, Space/C — лететь сквозь блоки,  Shift — быстрее";
+            String h2 = "Enter — поставить метку здесь,  J — выйти  (область 100x100, вверх и вниз по 15)";
+            g.fill(0, sh - 92, sw, sh - 66, 0x80000000);
+            Fx.ts(g, h1, (sw - Fx.w(h1)) / 2, sh - 88, 0xFFFFFFFF);
+            Fx.ts(g, h2, (sw - Fx.w(h2)) / 2, sh - 77, 0xFFCCCCCC);
         }
         if (!Cfg.mini) return;
         int cp = 2;
@@ -202,7 +144,7 @@ public final class UI {
         double cxp = cam.getX(), czp = cam.getZ();
         int bx = (int) Math.floor(cxp), bz = (int) Math.floor(czp);
         long now = System.currentTimeMillis();
-        int sig = Objects.hash(bx, bz, step, Cfg.type, Cfg.shape, Cfg.size, Data.dim);
+        int sig = Objects.hash(bx, bz, step, Cfg.type, Cfg.shape, Cfg.size, Data.curKey);
         if (sig != mSig && now - mT > 120 || now - mT > 1500 || (Data.scanVer != mScan && now - mT > 600)) {
             miniTex.set(Fx.img(bx, bz, step, gw, gh, Cfg.type, Cfg.shape == 1 ? 1 : 0), gw, gh);
             mSig = sig;
@@ -306,7 +248,7 @@ public final class UI {
     // =====================================================================
     static final String[] TIPS = {
         "Настройки", "Тип карты", "Метка (клик по карте / Enter)", "Карандаш", "Ластик", "Линейка (расстояние)",
-        "Путь стрелками (клик по цели/метке)", "Призрак: лететь по миру и ставить метки", "3D (ЛКМ+ПКМ и вниз)", "Скриншоты F2",
+        "Путь стрелками (клик по цели/метке)", "Призрак: лететь по миру (100x100, вверх/вниз по 15)", "3D (ЛКМ+ПКМ и вниз)", "Скриншоты F2",
         "Форма миникарты", "К игроку", "Убрать путь и линейку"
     };
     static final int NBTN = 13;
@@ -319,7 +261,7 @@ public final class UI {
 
         Tool tool = Tool.NONE;
         Panel panel = Panel.NONE;
-        GhostScreen back;
+        boolean fromGhost;
         double cx, cz;
         int zi = 1;
         float tilt = 0f, yaw = 0f;
@@ -358,14 +300,14 @@ public final class UI {
             Minecraft mc = Minecraft.getInstance();
             cx = mc.player.getX();
             cz = mc.player.getZ();
-            zi = Math.max(0, Math.min(5, Cfg.zoom));
+            zi = 0;
             pen.set(0xFFFF3030);
         }
 
         /** Открывается из режима призрака сразу с редактором новой метки. */
-        public MapScreen(Data.Marker pending, GhostScreen back) {
+        public MapScreen(Data.Marker pending) {
             this();
-            this.back = back;
+            fromGhost = true;
             cx = pending.x;
             cz = pending.z;
             openEditor(pending, true);
@@ -390,14 +332,13 @@ public final class UI {
             Data.saveMeta();
             Cfg.zoom = Math.min(3, zi);
             Cfg.save();
-            if (back != null) Minecraft.getInstance().gui.setScreen(back);
-            else Minecraft.getInstance().gui.setScreen(null);
+            Minecraft.getInstance().gui.setScreen(null);
         }
 
         // ---------- раскладка ----------
         void layout() {
-            cols = Math.max(1, (int) Math.ceil(NBTN * 22.0 / Math.max(60, height - 8)));
-            mapX = 6 + cols * 22;
+            cols = Math.max(1, (int) Math.ceil(NBTN * 28.0 / Math.max(60, height - 8)));
+            mapX = 6 + cols * 28;
             mapY = 4;
             mapW = Math.max(60, width - mapX - 4);
             mapH = Math.max(60, height - 8 - 12);
@@ -448,17 +389,17 @@ public final class UI {
 
         // ---------- кнопки слева ----------
         int bxOf(int i) {
-            int per = Math.max(1, (height - 8) / 22);
-            return 4 + (i / per) * 22;
+            int per = Math.max(1, (height - 8) / 28);
+            return 4 + (i / per) * 28;
         }
 
         int byOf(int i) {
-            int per = Math.max(1, (height - 8) / 22);
-            return 4 + (i % per) * 22;
+            int per = Math.max(1, (height - 8) / 28);
+            return 4 + (i % per) * 28;
         }
 
         int buttonAt(double mx, double my) {
-            for (int i = 0; i < NBTN; i++) if (mx >= bxOf(i) && mx < bxOf(i) + 20 && my >= byOf(i) && my < byOf(i) + 20) return i;
+            for (int i = 0; i < NBTN; i++) if (mx >= bxOf(i) && mx < bxOf(i) + 26 && my >= byOf(i) && my < byOf(i) + 26) return i;
             return -1;
         }
 
@@ -500,11 +441,8 @@ public final class UI {
                     if (tool == Tool.PATH) toast("Нажми на карте цель или на метку");
                     break;
                 case 7:
-                    if (back == null) {
-                        Data.saveMeta();
-                        ghostBegin();
-                        Minecraft.getInstance().gui.setScreen(new GhostScreen());
-                    }
+                    ghostBegin();
+                    exit();
                     break;
                 case 8: tilt = d3() ? 0f : 0.7f; break;
                 case 9: openGallery(); break;
@@ -573,7 +511,7 @@ public final class UI {
             if (emNew) Data.markers.add(em);
             Data.saveMeta();
             panel = Panel.NONE;
-            if (back != null) exit();
+            if (fromGhost) exit();
         }
 
         void cancelEditor() {
@@ -582,7 +520,7 @@ public final class UI {
                 em.color = bkColor;
             }
             panel = Panel.NONE;
-            if (back != null) exit();
+            if (fromGhost) exit();
         }
 
         // =================================================================
@@ -597,7 +535,7 @@ public final class UI {
             curMy = my;
             layout();
             g.fill(0, 0, width, height, 0xD0000000);
-            int sig = Objects.hash((int) Math.floor(cx), (int) Math.floor(cz), zi, Cfg.type, Math.round(tilt * 50), Math.round(yaw * 50), gw, gh, cp, Cfg.quality);
+            int sig = Objects.hash((int) Math.floor(cx), (int) Math.floor(cz), zi, Cfg.type, Math.round(tilt * 50), Math.round(yaw * 50), gw, gh, cp, Cfg.quality, Data.curKey);
             long nowMs = System.currentTimeMillis();
             Fx.flushTrash();
             if ((sig != lastSig && nowMs - lastBuildMs > 50) || (Data.scanVer != lastScan && nowMs - lastBuildMs > 1000)) {
@@ -707,16 +645,17 @@ public final class UI {
         void drawSidebar(GuiGraphicsExtractor g, int mx, int my) {
             for (int i = 0; i < NBTN; i++) {
                 int x = bxOf(i), y = byOf(i);
-                boolean hov = mx >= x && mx < x + 20 && my >= y && my < y + 20;
-                g.fill(x, y, x + 20, y + 20, btnActive(i) ? 0xFF3A6EA5 : hov ? 0xFF505050 : 0xFF2A2A2A);
-                Fx.frame(g, x, y, 20, 20, 0xFF000000);
-                Fx.BTN[i].draw(g, x + 2, y + 2, 2, i == 2 ? 0xFFFF5050 : 0xFFD8D8D8);
+                boolean hov = mx >= x && mx < x + 26 && my >= y && my < y + 26;
+                boolean act = btnActive(i);
+                g.fill(x, y, x + 26, y + 26, act ? 0xFF2F6FB5 : hov ? 0xFF4A4A4A : 0xFF262626);
+                Fx.frame(g, x, y, 26, 26, act ? 0xFFFFFFFF : 0xFF000000);
+                Fx.BTN[i].draw(g, x + 3, y + 3, 2, i == 2 ? 0xFFFF5050 : (act ? 0xFFFFFFFF : 0xFFE0E0E0));
             }
             int bi = buttonAt(mx, my);
             if (bi >= 0 && panel == Panel.NONE) {
                 String s = TIPS[bi];
                 if (bi == 1) s = "Тип карты: " + Cfg.TYPES[Cfg.type];
-                int w = Fx.w(s) + 8, x = bxOf(bi) + 24, y = byOf(bi) + 3;
+                int w = Fx.w(s) + 8, x = bxOf(bi) + 30, y = byOf(bi) + 6;
                 g.fill(x, y, x + w, y + 14, 0xF0100010);
                 Fx.frame(g, x, y, w, 14, 0xFF5000A0);
                 Fx.t(g, s, x + 4, y + 3, 0xFFFFFFFF);
@@ -1003,7 +942,7 @@ public final class UI {
                     Data.saveMeta();
                 }
                 panel = Panel.NONE;
-                if (back != null) exit();
+                if (fromGhost) exit();
             }
             return true;
         }
