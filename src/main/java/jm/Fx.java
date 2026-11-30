@@ -309,6 +309,7 @@ public final class Fx {
                 float sd = 0;
                 if (hw != MIN && hn != MIN) sd = Math.max(-4f, Math.min(4f, ((hh - hw) + (hh - hn)) * 0.8f));
                 float noise = (((x * 73856093) ^ (z * 19349663)) >>> 9 & 15) / 15f - 0.5f;
+                if (step <= 2 && (((x & 15) == 0) || ((z & 15) == 0))) sd -= 0.6f;
                 boolean edge = false;
                 if (type != 0) {
                     boolean w0 = (c >>> 24) == 0xFE;
@@ -320,6 +321,26 @@ public final class Fx {
             }
         }
         return o;
+    }
+
+    static final java.util.Map<String, Rects> HR = new java.util.HashMap<>();
+
+    /** Голова моба на карте: враждебные в красной рамке, мирные в зелёной. */
+    public static void drawHead(GuiGraphicsExtractor g, String type, int cx, int cy, boolean hostile) {
+        int[] px = Data.headOf(type);
+        int oc = hostile ? 0xFFFF3030 : 0xFF40E040;
+        if (px == null) {
+            g.fill(cx - 3, cy - 3, cx + 3, cy + 3, 0xFF000000);
+            g.fill(cx - 2, cy - 2, cx + 2, cy + 2, oc);
+            return;
+        }
+        Rects r = HR.get(type);
+        if (r == null) {
+            r = pixRects(px, 8, 8, 1);
+            HR.put(type, r);
+        }
+        g.fill(cx - 5, cy - 5, cx + 5, cy + 5, oc);
+        r.draw(g, cx - 4, cy - 4);
     }
 
     // ---------- линия ----------
