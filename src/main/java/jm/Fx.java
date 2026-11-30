@@ -323,24 +323,18 @@ public final class Fx {
         return o;
     }
 
-    static final java.util.Map<String, Rects> HR = new java.util.HashMap<>();
-
-    /** Голова моба на карте: враждебные в красной рамке, мирные в зелёной. */
-    public static void drawHead(GuiGraphicsExtractor g, String type, int cx, int cy, boolean hostile) {
-        int[] px = Data.headOf(type);
+    /** Голова моба из текстуры игры (чёткие пиксели). Враждебные в красной рамке, мирные в зелёной. */
+    public static void drawHead(GuiGraphicsExtractor g, String type, int cx, int cy, boolean hostile, int size) {
+        Data.HeadInfo h = Data.headOf(type);
         int oc = hostile ? 0xFFFF3030 : 0xFF40E040;
-        if (px == null) {
-            g.fill(cx - 3, cy - 3, cx + 3, cy + 3, 0xFF000000);
-            g.fill(cx - 2, cy - 2, cx + 2, cy + 2, oc);
+        int hs = size / 2;
+        g.fill(cx - hs - 2, cy - hs - 2, cx + hs + 2, cy + hs + 2, 0xFF000000);
+        g.fill(cx - hs - 1, cy - hs - 1, cx + hs + 1, cy + hs + 1, oc);
+        if (h == null) {
+            g.fill(cx - hs, cy - hs, cx + hs, cy + hs, 0xFF555555);
             return;
         }
-        Rects r = HR.get(type);
-        if (r == null) {
-            r = pixRects(px, 8, 8, 1);
-            HR.put(type, r);
-        }
-        g.fill(cx - 5, cy - 5, cx + 5, cy + 5, oc);
-        r.draw(g, cx - 4, cy - 4);
+        g.blit(RenderPipelines.GUI_TEXTURED, h.id, cx - hs, cy - hs, (float) h.u, (float) h.v, hs * 2, hs * 2, h.w, h.h, h.tw, h.th);
     }
 
     // ---------- линия ----------
