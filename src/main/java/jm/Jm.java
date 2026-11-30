@@ -17,14 +17,16 @@ import net.minecraft.network.chat.Component;
 import net.minecraft.resources.Identifier;
 import net.minecraft.world.entity.Mob;
 import net.minecraft.world.entity.MobCategory;
+import net.minecraft.world.level.levelgen.Heightmap;
 import net.minecraft.world.phys.AABB;
+import org.lwjgl.glfw.GLFW;
 
 /** Atlas Nova (id jmlite) — клиентский мод-карта. */
 public class Jm implements ClientModInitializer {
     public static KeyMapping openKey, miniKey;
     /** Мобы рядом: {x, z, 1=враждебный / 0=мирный}. Игроков тут нет специально. */
     public static final List<double[]> mobs = new ArrayList<>();
-    static boolean greeted;
+    static boolean greeted, under, nether, enterWas;
     static int tick, ringR = -1, scanIdx, nearIdx;
     static final List<int[]> ring = new ArrayList<>();
     static final List<int[]> near = new ArrayList<>();
@@ -35,12 +37,40 @@ public class Jm implements ClientModInitializer {
         KeyMapping.Category cat = KeyMapping.Category.register(Identifier.fromNamespaceAndPath("jmlite", "main"));
         openKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.jmlite.open", InputConstants.Type.KEYSYM, InputConstants.KEY_J, cat));
         miniKey = KeyMappingHelper.registerKeyMapping(new KeyMapping("key.jmlite.mini", InputConstants.Type.KEYSYM, InputConstants.KEY_K, cat));
+        ClientTickEvents.START_CLIENT_TICK.register(Jm::startTick);
         ClientTickEvents.END_CLIENT_TICK.register(Jm::tick);
         ClientLifecycleEvents.CLIENT_STOPPING.register(c -> {
             Data.saveAll(false);
             Cfg.save();
         });
         HudElementRegistry.attachElementBefore(VanillaHudElements.CHAT, Identifier.fromNamespaceAndPath("jmlite", "minimap"), (g, dt) -> UI.hud(g, dt));
+    }
+
+    static boolean k(long wh, int key) {
+        return GLFW.glfwGetKey(wh, key) == GLFW.GLFW_PRESS;
+    }
+
+    /** Режим призрака: игрок стоит на месте, клавиши читаем сами, камера летит отдельно. */
+    static void startTick(Minecraft mc) {
+        if (!UI.ghostOn || mc.player == null || mc.level == null) return;
+        mc.options.keyUp.setDown(false);
+        mc.options.keyDown.setDown(false);
+        mc.options.keyLeft.setDown(false);
+        mc.options.keyRight.setDown(false);
+        mc.options.keyJump.setDown(false);
+        mc.options.keyShift.setDown(false);
+        mc.options.keySprint.setDown(false);
+        mc.options.keyAttack.setDown(false);
+        mc.options.keyUse.setDown(false);
+        if (mc.gui.screen() != null) {
+            enterWas = true;
+            return;
+        }
+        long wh = mc.getWindow().handle();
+        UI.ghostStep(mc, k(wh, 87), k(wh, 65), k(wh, 83), k(wh, 68), k(wh, 32), k(wh, 67), k(wh, 340) || k(wh, 341));
+        boolean en = k(wh, 257) || k(wh, 335);
+        if (en && !enterWas) UI.ghostMarker(mc);
+        enterWas = en;
     }
 
     static String worldKey(Minecraft mc) {
@@ -58,7 +88,8 @@ public class Jm implements ClientModInitializer {
 
     static void tick(Minecraft mc) {
         while (openKey.consumeClick()) {
-            if (mc.player != null && mc.gui.screen() == null) mc.gui.setScreen(new UI.MapScreen());
+            if (UI.ghostOn) UI.ghostEnd();
+            else if (mc.player != null && mc.gui.screen() == null) mc.gui.setScreen(new UI.MapScreen());
         }
         while (miniKey.consumeClick()) {
             Cfg.mini = !Cfg.mini;
@@ -79,13 +110,14 @@ public class Jm implements ClientModInitializer {
             mc.player.sendSystemMessage(Component.literal("Atlas Nova загружен. J — открыть карту"));
         }
         tick++;
-        if (UI.ghostOn && !(mc.gui.screen() instanceof UI.GhostScreen) && !(mc.gui.screen() instanceof UI.MapScreen)) UI.ghostEnd();
         if (tick % 200 == 0) Data.cleanupShots();
         String dn = dimName(mc);
-        Data.enter(worldKey(mc), dn);
-        boolean ceil = dn.contains("nether");
+        nether = dn.contains("nether");
+        int hm = mc.level.getHeight(Heightmap.Types.MOTION_BLOCKING, (int) Math.floor(mc.player.getX()), (int) Math.floor(mc.player.getZ()));
+        under = nether || (mc.player.getY() < hm - 6 && !mc.level.canSeeSky(mc.player.blockPosition()));
+        Data.enter(worldKey(mc), dn, under ? "#c" + Math.floorDiv((int) Math.floor(mc.player.getY()), 16) : "");
 
-        if (Cfg.scan && tick % 3 == 0) scanNext(mc, ceil);
+        if (Cfg.scan && tick % 3 == 0) scanNext(mc);
         if (tick % 10 == 0) updateMobs(mc);
         if (tick % 5 == 0) particles(mc);
         if (tick % 60 == 0) Data.pollShots();
@@ -107,7 +139,7 @@ public class Jm implements ClientModInitializer {
 
     static boolean flip;
 
-    static void scanNext(Minecraft mc, boolean ceil) {
+    static void scanNext(Minecraft mc) {
         fillRings();
         int pcx = (int) Math.floor(mc.player.getX()) >> 4, pcz = (int) Math.floor(mc.player.getZ()) >> 4;
         flip = !flip;
@@ -117,7 +149,7 @@ public class Jm implements ClientModInitializer {
             int[] o = src.get(idx % src.size());
             int cx = pcx + o[0], cz = pcz + o[1];
             if (!mc.level.hasChunk(cx, cz)) continue;
-            Data.scanChunk(mc.level, cx, cz, (int) mc.player.getY(), ceil);
+            Data.scanChunk(mc.level, cx, cz, (int) Math.floor(mc.player.getY()), under, nether);
             return;
         }
     }
